@@ -2,7 +2,7 @@
 # Opens the app on an emulator, changes a driver through the screen, and fails on any crash.
 set -uo pipefail
 P=com.yahia.angleswitcher
-fail() { echo "FAIL: $1"; adb logcat -d | grep -E "AndroidRuntime|DriverSetup" | tail -40; exit 1; }
+fail() { echo "FAIL: $1"; adb logcat -d | grep -E "E AndroidRuntime|DriverSetup" | tail -40; exit 1; }
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
 has() { for _ in $(seq 1 10); do dump | grep -qF "$1" && { echo "ok: $1"; return; }; sleep 1; done; dump | grep -o 'text="[^"]*"' | head -40; fail "screen does not show: $1"; }
 tap() {
@@ -21,9 +21,13 @@ adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 tap "Start setup"; sleep 3
 adb shell dumpsys activity services $P | grep -q "isForeground=true" || fail "setup service is not running"
 adb shell dumpsys notification --noredact | grep -q "Enter the pairing code" || fail "no code notification"
+top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity"; }
+echo "in front after Start setup: $(top)"
+top | grep -qi settings || { adb logcat -d | grep -E "ActivityTaskManager|settings" | tail -20; fail "Developer options did not open"; }
 echo "ok: setup asks for the code"; alive "starting setup"
 
 adb shell pm grant $P android.permission.WRITE_SECURE_SETTINGS
+echo "permission: $(adb shell dumpsys package $P | grep WRITE_SECURE | tail -1)"
 adb shell settings put global angle_gl_driver_selection_pkgs com.example.kept
 adb shell settings put global angle_gl_driver_selection_values angle
 adb shell am start -W -n $P/.MainActivity; has "Tap an app to choose"

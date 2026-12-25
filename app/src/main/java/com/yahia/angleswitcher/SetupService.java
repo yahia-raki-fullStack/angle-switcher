@@ -34,6 +34,9 @@ public final class SetupService extends Service {
     private static final int PROGRESS_ID = 1;
     private static final int RESULT_ID = 2;
 
+    /** Told on the main thread when setup ends, so an open screen can update. */
+    static Runnable onFinished;
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private AdbMdns pairingSearch;
     private volatile int pairingPort = -1;
@@ -128,6 +131,9 @@ public final class SetupService extends Service {
     private void finish(String title, String text) {
         getSystemService(NotificationManager.class).notify(RESULT_ID,
                 message(title, text).setAutoCancel(true).build());
+        getMainExecutor().execute(() -> {
+            if (onFinished != null) onFinished.run();
+        });
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }

@@ -77,6 +77,19 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         settings = new DriverSettings(getContentResolver());
         setContentView(buildLayout());
+        SetupService.onFinished = this::refreshStatus;
+    }
+
+    @Override
+    protected void onDestroy() {
+        SetupService.onFinished = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) refreshStatus();
     }
 
     @Override
