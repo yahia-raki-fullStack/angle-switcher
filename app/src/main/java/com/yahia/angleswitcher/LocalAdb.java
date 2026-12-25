@@ -2,6 +2,7 @@ package com.yahia.angleswitcher;
 
 import android.content.Context;
 import android.os.Build;
+import android.util.Log;
 
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.cert.X509CertificateHolder;
@@ -71,6 +72,16 @@ final class LocalAdb extends AbsAdbConnectionManager {
             if (output.size() == 0 && !isConnected()) throw e;
         }
         return new String(output.toByteArray(), StandardCharsets.UTF_8).trim();
+    }
+
+    /** The work is already done by now, so an error while closing must not count as a failed setup. */
+    @Override
+    public void close() {
+        try {
+            super.close();
+        } catch (IOException e) {
+            Log.w("DriverSetup", "Could not close the connection cleanly", e);
+        }
     }
 
     @Override protected PrivateKey getPrivateKey() { return privateKey; }
