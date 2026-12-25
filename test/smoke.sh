@@ -15,6 +15,13 @@ alive() { adb logcat -d | grep -q "FATAL EXCEPTION" && fail "crash"; echo "ok: n
 adb install -r "$1" || fail "install"
 adb logcat -c
 adb shell settings put global development_settings_enabled 1
+# Settings only unlocks the Developer options page after it has been opened once.
+adb shell am start -W -a android.settings.SETTINGS >/dev/null
+for _ in $(seq 1 30); do
+  adb shell cmd package query-activities --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS | grep -q Dashboard && break
+  sleep 1
+done
+adb shell cmd package query-activities --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS | sed "s/^/LOG page: /"
 adb shell am start -W -n $P/.MainActivity; has "Start setup"; has "Drivers on this phone"; alive "opening"
 
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
