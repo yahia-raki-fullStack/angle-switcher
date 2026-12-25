@@ -15,6 +15,9 @@ alive() { adb logcat -d | grep -q "FATAL EXCEPTION" && fail "crash"; echo "ok: n
 adb install -r "$1" || fail "install"
 adb logcat -c
 adb shell settings put global development_settings_enabled 1
+# The slow emulator can show "not responding" messages for its own apps. Crashes are still caught in the log.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
 # Writing the setting does not unlock the Developer options page, so unlock it the way Settings does.
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb shell "pm enable \"com.android.settings/com.android.settings.Settings\\\$DevelopmentSettingsDashboardActivity\"" 2>&1 | sed "s/^/LOG unlock: /"
