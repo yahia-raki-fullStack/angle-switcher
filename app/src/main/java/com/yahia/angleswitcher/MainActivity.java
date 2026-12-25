@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private final AppAdapter adapter = new AppAdapter();
     private Map<String, Driver> chosen = new LinkedHashMap<>();
     private Map<Driver, String> available = new EnumMap<>(Driver.class);
+    private final Runnable setupFinished = this::refreshStatus;
     private DriverSettings settings;
     private LinearLayout setupPanel;
     private Button setupButton;
@@ -77,12 +78,13 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         settings = new DriverSettings(getContentResolver());
         setContentView(buildLayout());
-        SetupService.onFinished = this::refreshStatus;
+        SetupService.onFinished = setupFinished;
     }
 
     @Override
     protected void onDestroy() {
-        SetupService.onFinished = null;
+        // A newer copy of this screen may already be listening.
+        if (SetupService.onFinished == setupFinished) SetupService.onFinished = null;
         super.onDestroy();
     }
 
@@ -205,7 +207,8 @@ public final class MainActivity extends Activity {
 
     private void openSettings(Intent intent) {
         try {
-            startActivity(intent);
+            // Its own task, so returning to this app does not show Settings again.
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (ActivityNotFoundException e) {
             startActivity(new Intent(Settings.ACTION_SETTINGS));
         }

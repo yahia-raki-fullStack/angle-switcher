@@ -50,4 +50,4 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash test/smoke.sh driver-switcher.apk
+          script: bash test/smoke.sh driver-switcher.apk && bash test/pairing.sh
