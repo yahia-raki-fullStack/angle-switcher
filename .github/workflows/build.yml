@@ -33,3 +33,21 @@ jobs:
           name: driver-switcher
           path: out/driver-switcher.apk
           if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: driver-switcher
+      - name: Allow hardware acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash test/smoke.sh driver-switcher.apk
