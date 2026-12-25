@@ -31,6 +31,8 @@ adb shell am start -W -n com.android.settings/.SubSettings -e ":settings:show_fr
 tap "Use wireless debugging"; sleep 2
 dump | grep -oE "text=\"[^\"]+\"" | head -12 | sed "s/^/LOG after switch: /"
 dump | grep -q "Allow wireless debugging" && { tap "Allow\""; sleep 3; }
+read -r W H < <(adb shell wm size | grep -oE "[0-9]+x[0-9]+" | tail -1 | tr x " ")
+adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 400; sleep 2
 tap "Pair device with pairing code"; sleep 2
 CODE=$(dump | grep -oE 'text="[0-9]{6}"' | grep -oE '[0-9]{6}' | head -1)
 [ -n "$CODE" ] || fail "no pairing code on screen"

@@ -5,3 +5,4 @@ build/
 local.properties
 *.p12
 *.apk
+ready/
