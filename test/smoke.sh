@@ -22,8 +22,15 @@ tap "Start setup"; sleep 3
 adb shell dumpsys activity services $P | grep -q "isForeground=true" || fail "setup service is not running"
 adb shell dumpsys notification --noredact | grep -q "Enter the pairing code" || fail "no code notification"
 top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity"; }
+opened=no
+for _ in $(seq 1 15); do top | grep -qi settings && { opened=yes; break; }; sleep 1; done
 echo "in front after Start setup: $(top)"
-top | grep -qi settings || { adb logcat -d | grep -E "ActivityTaskManager|settings" | tail -20; fail "Developer options did not open"; }
+adb logcat -d | grep -E "START u0|Displayed|DevelopmentSettings|DevSettings" | cut -c1-330 | sed "s/^/LOG /" | tail -15
+if [ $opened = no ]; then
+  adb shell am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS | sed "s/^/LOG direct: /"
+  sleep 4; echo "LOG direct, in front: $(top)"
+  fail "Developer options did not open"
+fi
 echo "ok: setup asks for the code"; alive "starting setup"
 
 adb shell pm grant $P android.permission.WRITE_SECURE_SETTINGS
