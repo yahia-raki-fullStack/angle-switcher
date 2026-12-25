@@ -6,8 +6,10 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
+import android.content.res.TypedArray;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,34 +22,34 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 public final class MainActivity extends Activity {
     private static final class AppEntry {
         final String packageName;
         final String label;
         final Drawable icon;
+        final boolean systemOnly;
 
-        AppEntry(String packageName, String label, Drawable icon) {
+        AppEntry(String packageName, String label, Drawable icon, boolean systemOnly) {
             this.packageName = packageName;
             this.label = label;
             this.icon = icon;
+            this.systemOnly = systemOnly;
         }
     }
 
@@ -55,21 +57,25 @@ public final class MainActivity extends Activity {
         ImageView icon;
         TextView label;
         TextView detail;
-        Switch toggle;
     }
 
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> shownApps = new ArrayList<>();
     private final AppAdapter adapter = new AppAdapter();
-    private Map<String, String> drivers = new LinkedHashMap<>();
+    private Map<String, Driver> chosen = new LinkedHashMap<>();
+    private Map<Driver, String> available = new EnumMap<>(Driver.class);
+    private DriverSettings settings;
     private LinearLayout setupPanel;
     private TextView status;
+    private TextView driverPanel;
     private TextView empty;
     private EditText search;
+    private CheckBox showSystem;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        settings = new DriverSettings(getContentResolver());
         setContentView(buildLayout());
     }
 
@@ -77,7 +83,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshStatus();
-        loadApps();
+        load();
     }
 
     private View buildLayout() {
@@ -93,7 +99,7 @@ public final class MainActivity extends Activity {
         setupPanel.setPadding(dp(20), dp(4), dp(20), dp(8));
         TextView command = text(13);
         command.setText(grantCommand());
-        command.setTypeface(android.graphics.Typeface.MONOSPACE);
+        command.setTypeface(Typeface.MONOSPACE);
         command.setTextIsSelectable(true);
         setupPanel.addView(command);
         Button copy = new Button(this);
@@ -107,6 +113,11 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(setupPanel);
 
+        driverPanel = text(13);
+        driverPanel.setPadding(dp(20), dp(4), dp(20), dp(8));
+        driverPanel.setText("Looking for drivers…");
+        root.addView(driverPanel);
+
         search = new EditText(this);
         search.setHint("Search apps");
         search.setSingleLine(true);
@@ -115,10 +126,12 @@ public final class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) { filter(); }
         });
-        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchParams.setMargins(dp(16), dp(4), dp(16), dp(4));
-        root.addView(search, searchParams);
+        root.addView(search, sideMargins());
+
+        showSystem = new CheckBox(this);
+        showSystem.setText("Show background system apps");
+        showSystem.setOnCheckedChangeListener((button, checked) -> filter());
+        root.addView(showSystem, sideMargins());
 
         empty = text(15);
         empty.setText("Loading apps…");
@@ -128,10 +141,17 @@ public final class MainActivity extends Activity {
         ListView list = new ListView(this);
         list.setAdapter(adapter);
         list.setEmptyView(empty);
-        list.setOnItemClickListener((parent, view, position, id) -> toggle(shownApps.get(position)));
+        list.setOnItemClickListener((parent, view, position, id) -> pickDriver(shownApps.get(position)));
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         return root;
+    }
+
+    private LinearLayout.LayoutParams sideMargins() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(16), dp(4), dp(16), dp(4));
+        return params;
     }
 
     private String grantCommand() {
@@ -143,74 +163,81 @@ public final class MainActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean phoneHasAngle() {
-        if (new File("/system/lib64/libEGL_angle.so").exists()) return true;
-        try {
-            getPackageManager().getPackageInfo("com.android.angle", 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
-        }
-    }
-
     private void refreshStatus() {
         boolean allowed = hasPermission();
         setupPanel.setVisibility(allowed ? View.GONE : View.VISIBLE);
-        if (!allowed) {
-            status.setText("One-time setup: run this command from a PC or Termux, then come back here.");
-        } else if (!phoneHasAngle()) {
-            status.setText("ANGLE was not found on this phone, so switching may do nothing.");
-        } else {
-            status.setText("Turn on ANGLE for a game that shows a black screen, then close and reopen the game.");
-        }
+        status.setText(allowed
+                ? "Tap an app to choose its graphics driver."
+                : "One-time setup: run this command from a PC or Termux, then come back here.");
     }
 
-    private void loadApps() {
+    private void load() {
         new Thread(() -> {
-            PackageManager pm = getPackageManager();
-            Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            List<AppEntry> loaded = new ArrayList<>();
-            Set<String> seen = new HashSet<>();
-            for (ResolveInfo info : pm.queryIntentActivities(launcher, 0)) {
-                String name = info.activityInfo.packageName;
-                if (name.equals(getPackageName()) || !seen.add(name)) continue;
-                loaded.add(new AppEntry(name,
-                        info.activityInfo.applicationInfo.loadLabel(pm).toString(),
-                        info.activityInfo.applicationInfo.loadIcon(pm)));
-            }
-            Map<String, String> current;
+            Map<Driver, String> foundDrivers = new DriverDetector(getPackageManager()).detect();
+            List<AppEntry> foundApps = findApps();
+            Map<String, Driver> current;
             String error = null;
             try {
-                current = DriverSettings.read(getContentResolver());
+                current = settings.readAll();
             } catch (RuntimeException e) {
                 current = new LinkedHashMap<>();
-                error = "Could not read the driver list: " + e.getMessage();
+                error = "Could not read the driver settings: " + e.getMessage();
             }
-            Map<String, String> finalCurrent = current;
+            Map<String, Driver> finalCurrent = current;
             String finalError = error;
-            // Apps already on ANGLE come first.
-            Collections.sort(loaded, (a, b) -> {
-                boolean angleA = DriverSettings.usesAngle(finalCurrent, a.packageName);
-                boolean angleB = DriverSettings.usesAngle(finalCurrent, b.packageName);
-                if (angleA != angleB) return angleA ? -1 : 1;
+            // Apps with a chosen driver come first.
+            Collections.sort(foundApps, (a, b) -> {
+                boolean chosenA = finalCurrent.containsKey(a.packageName);
+                boolean chosenB = finalCurrent.containsKey(b.packageName);
+                if (chosenA != chosenB) return chosenA ? -1 : 1;
                 return a.label.compareToIgnoreCase(b.label);
             });
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                drivers = finalCurrent;
+                chosen = finalCurrent;
+                available = foundDrivers;
                 allApps.clear();
-                allApps.addAll(loaded);
+                allApps.addAll(foundApps);
                 empty.setText("No apps found");
+                showDrivers();
                 if (finalError != null) status.setText(finalError);
                 filter();
             });
         }).start();
     }
 
+    private List<AppEntry> findApps() {
+        PackageManager pm = getPackageManager();
+        List<AppEntry> apps = new ArrayList<>();
+        for (ApplicationInfo info : pm.getInstalledApplications(0)) {
+            if (info.packageName.equals(getPackageName())) continue;
+            boolean system = (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            boolean opens = pm.getLaunchIntentForPackage(info.packageName) != null;
+            apps.add(new AppEntry(info.packageName, info.loadLabel(pm).toString(),
+                    info.loadIcon(pm), system && !opens));
+        }
+        return apps;
+    }
+
+    private void showDrivers() {
+        StringBuilder lines = new StringBuilder("Drivers on this phone");
+        for (Driver driver : Driver.values()) {
+            if (driver == Driver.DEFAULT) continue;
+            String detail = available.get(driver);
+            lines.append(detail == null ? "\n✗ " : "\n✓ ").append(driver.title)
+                    .append(": ").append(detail == null ? "not found" : detail);
+        }
+        driverPanel.setText(lines);
+    }
+
     private void filter() {
         String wanted = search.getText().toString().trim().toLowerCase(Locale.ROOT);
         shownApps.clear();
         for (AppEntry app : allApps) {
+            // Apps with a chosen driver always show, so no change stays out of sight.
+            if (app.systemOnly && !showSystem.isChecked() && !chosen.containsKey(app.packageName)) {
+                continue;
+            }
             if (app.label.toLowerCase(Locale.ROOT).contains(wanted)
                     || app.packageName.toLowerCase(Locale.ROOT).contains(wanted)) {
                 shownApps.add(app);
@@ -219,15 +246,31 @@ public final class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
     }
 
-    private void toggle(AppEntry app) {
+    private void pickDriver(AppEntry app) {
         if (!hasPermission()) {
             toast("Do the one-time setup first");
             return;
         }
-        boolean enable = !DriverSettings.usesAngle(drivers, app.packageName);
+        List<Driver> choices = new ArrayList<>(available.keySet());
+        CharSequence[] names = new CharSequence[choices.size()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = choices.get(i).title + "\n" + choices.get(i).description;
+        }
+        int current = choices.indexOf(chosen.getOrDefault(app.packageName, Driver.DEFAULT));
+        new AlertDialog.Builder(this)
+                .setTitle("Driver for " + app.label)
+                .setSingleChoiceItems(names, current, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which != current) changeDriver(app, choices.get(which));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void changeDriver(AppEntry app, Driver driver) {
         try {
-            DriverSettings.setAngle(getContentResolver(), app.packageName, enable);
-            drivers = DriverSettings.read(getContentResolver());
+            settings.choose(app.packageName, driver);
+            chosen = settings.readAll();
         } catch (RuntimeException e) {
             new AlertDialog.Builder(this)
                     .setTitle("Could not change the driver")
@@ -239,8 +282,8 @@ public final class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         new AlertDialog.Builder(this)
                 .setTitle(app.label)
-                .setMessage((enable ? "Set to ANGLE." : "Back to the normal driver.")
-                        + " If it is open, tap App info, then Force stop, and open it again.")
+                .setMessage("Set to " + driver.title
+                        + ". If the app is open, tap App info, then Force stop, and open it again.")
                 .setPositiveButton("App info", (d, w) -> startActivity(new Intent(
                         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", app.packageName, null))))
@@ -258,11 +301,9 @@ public final class MainActivity extends Activity {
             View view = reused == null ? createRow() : reused;
             Row row = (Row) view.getTag();
             AppEntry app = shownApps.get(position);
-            boolean angle = DriverSettings.usesAngle(drivers, app.packageName);
             row.icon.setImageDrawable(app.icon);
             row.label.setText(app.label);
-            row.detail.setText(angle ? "ANGLE" : "Normal driver");
-            row.toggle.setChecked(angle);
+            row.detail.setText(chosen.getOrDefault(app.packageName, Driver.DEFAULT).title);
             return view;
         }
 
@@ -278,7 +319,7 @@ public final class MainActivity extends Activity {
 
             LinearLayout words = new LinearLayout(MainActivity.this);
             words.setOrientation(LinearLayout.VERTICAL);
-            words.setPadding(dp(16), 0, dp(12), 0);
+            words.setPadding(dp(16), 0, 0, 0);
             row.label = text(16);
             row.label.setSingleLine(true);
             row.label.setEllipsize(TextUtils.TruncateAt.END);
@@ -288,12 +329,6 @@ public final class MainActivity extends Activity {
             words.addView(row.detail);
             line.addView(words, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-
-            // The whole row handles the tap, so the switch only shows the state.
-            row.toggle = new Switch(MainActivity.this);
-            row.toggle.setClickable(false);
-            row.toggle.setFocusable(false);
-            line.addView(row.toggle);
             line.setTag(row);
             return line;
         }
@@ -302,18 +337,10 @@ public final class MainActivity extends Activity {
     private TextView text(int sp) {
         TextView view = new TextView(this);
         view.setTextSize(sp);
-        view.setTextColor(getColorFromTheme());
+        TypedArray values = obtainStyledAttributes(new int[] {android.R.attr.textColorPrimary});
+        view.setTextColor(values.getColor(0, 0xFF808080));
+        values.recycle();
         return view;
-    }
-
-    private int getColorFromTheme() {
-        android.content.res.TypedArray values =
-                obtainStyledAttributes(new int[] {android.R.attr.textColorPrimary});
-        try {
-            return values.getColor(0, 0xFF808080);
-        } finally {
-            values.recycle();
-        }
     }
 
     private int dp(int value) {

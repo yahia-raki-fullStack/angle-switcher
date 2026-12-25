@@ -3,46 +3,85 @@ package com.yahia.angleswitcher;
 import android.content.ContentResolver;
 import android.provider.Settings;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-/** Reads and writes Android's per-app OpenGL driver list. */
+/** Reads and writes Android's per-app driver lists. Writing needs WRITE_SECURE_SETTINGS. */
 final class DriverSettings {
-    private static final String PACKAGES = "angle_gl_driver_selection_pkgs";
-    private static final String VALUES = "angle_gl_driver_selection_values";
-    private static final String ANGLE = "angle";
+    private static final String GL_PACKAGES = "angle_gl_driver_selection_pkgs";
+    private static final String GL_VALUES = "angle_gl_driver_selection_values";
+    private static final String UPDATED_APPS = "updatable_driver_production_opt_in_apps";
+    private static final String PRERELEASE_APPS = "updatable_driver_prerelease_opt_in_apps";
 
-    private DriverSettings() {}
+    private final ContentResolver resolver;
 
-    /** Package name to driver, in stored order. */
-    static Map<String, String> read(ContentResolver resolver) {
-        String[] packages = split(Settings.Global.getString(resolver, PACKAGES));
-        String[] values = split(Settings.Global.getString(resolver, VALUES));
+    DriverSettings(ContentResolver resolver) {
+        this.resolver = resolver;
+    }
+
+    /** Apps that have a driver chosen. Every other app is on DEFAULT. */
+    Map<String, Driver> readAll() {
+        Map<String, Driver> chosen = new LinkedHashMap<>();
+        for (String app : readList(UPDATED_APPS)) chosen.put(app, Driver.UPDATED);
+        for (String app : readList(PRERELEASE_APPS)) chosen.put(app, Driver.PRERELEASE);
+        for (Map.Entry<String, String> entry : readGlDrivers().entrySet()) {
+            if ("angle".equals(entry.getValue())) chosen.put(entry.getKey(), Driver.ANGLE);
+            else if ("native".equals(entry.getValue())) chosen.put(entry.getKey(), Driver.NATIVE);
+        }
+        return chosen;
+    }
+
+    /** Changes one app and keeps the entries of every other app. */
+    void choose(String app, Driver driver) {
+        Map<String, String> glDrivers = readGlDrivers();
+        glDrivers.remove(app);
+        if (driver == Driver.ANGLE) glDrivers.put(app, "angle");
+        if (driver == Driver.NATIVE) glDrivers.put(app, "native");
+        // Android ignores both lists unless they have the same length.
+        write(GL_PACKAGES, String.join(",", glDrivers.keySet()));
+        write(GL_VALUES, String.join(",", glDrivers.values()));
+
+        updateMembership(UPDATED_APPS, app, driver == Driver.UPDATED);
+        updateMembership(PRERELEASE_APPS, app, driver == Driver.PRERELEASE);
+
+        if (readAll().getOrDefault(app, Driver.DEFAULT) != driver) {
+            throw new IllegalStateException("Android did not save the change");
+        }
+    }
+
+    private Map<String, String> readGlDrivers() {
+        String[] packages = split(Settings.Global.getString(resolver, GL_PACKAGES));
+        String[] values = split(Settings.Global.getString(resolver, GL_VALUES));
         Map<String, String> drivers = new LinkedHashMap<>();
         for (int i = 0; i < packages.length; i++) {
             String name = packages[i].trim();
-            if (name.isEmpty()) continue;
-            drivers.put(name, i < values.length ? values[i].trim() : "default");
+            if (!name.isEmpty()) {
+                drivers.put(name, i < values.length ? values[i].trim() : "default");
+            }
         }
         return drivers;
     }
 
-    static boolean usesAngle(Map<String, String> drivers, String packageName) {
-        return ANGLE.equals(drivers.get(packageName));
+    private void updateMembership(String key, String app, boolean member) {
+        Set<String> apps = new LinkedHashSet<>(readList(key));
+        boolean changed = member ? apps.add(app) : apps.remove(app);
+        if (changed) write(key, String.join(",", apps));
     }
 
-    /** Changes one app and keeps every other entry. Needs WRITE_SECURE_SETTINGS. */
-    static void setAngle(ContentResolver resolver, String packageName, boolean enabled) {
-        Map<String, String> drivers = read(resolver);
-        if (enabled) drivers.put(packageName, ANGLE);
-        else drivers.remove(packageName);
-
-        // Android ignores both lists unless they have the same length.
-        Settings.Global.putString(resolver, PACKAGES, String.join(",", drivers.keySet()));
-        Settings.Global.putString(resolver, VALUES, String.join(",", drivers.values()));
-        if (usesAngle(read(resolver), packageName) != enabled) {
-            throw new IllegalStateException("Android did not save the change");
+    private List<String> readList(String key) {
+        List<String> apps = new ArrayList<>();
+        for (String app : split(Settings.Global.getString(resolver, key))) {
+            if (!app.trim().isEmpty()) apps.add(app.trim());
         }
+        return apps;
+    }
+
+    private void write(String key, String value) {
+        Settings.Global.putString(resolver, key, value);
     }
 
     private static String[] split(String list) {

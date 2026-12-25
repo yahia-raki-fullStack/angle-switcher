@@ -1,6 +1,6 @@
-# ANGLE Switcher
+# Driver Switcher
 
-Switches single Android apps to the ANGLE graphics driver. This can fix games that only show a black screen.
+Finds the graphics drivers on an Android phone and lets you choose one for each app. This can fix games that only show a black screen.
 
 One-time setup, from a PC or Termux:
 
