@@ -118,6 +118,12 @@ public final class MainActivity extends Activity {
         driverPanel.setText("Looking for drivers…");
         root.addView(driverPanel);
 
+        Button download = new Button(this);
+        download.setText("Download custom drivers");
+        download.setOnClickListener(v -> startActivity(new Intent(this, DownloadsActivity.class)
+                .putExtra(DownloadsActivity.EXTRA_GPU, available.get(Driver.NATIVE))));
+        root.addView(download, sideMargins());
+
         search = new EditText(this);
         search.setHint("Search apps");
         search.setSingleLine(true);
