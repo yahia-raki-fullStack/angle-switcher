@@ -24,11 +24,13 @@ granted && fail "permission was not removed"
 adb shell svc wifi enable; sleep 3
 adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 2
 tap "Start setup"; sleep 2
-adb shell settings put global adb_wifi_enabled 1; sleep 3
-dump | grep -q "Allow wireless debugging" && tap "Allow"
-[ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" = 1 ] || adb shell settings put global adb_wifi_enabled 1
+adb shell dumpsys wifi | grep -m1 "mWifiInfo" | cut -c1-120 | sed "s/^/LOG /"
 adb shell am start -W -n com.android.settings/.SubSettings -e ":settings:show_fragment" \
   com.android.settings.development.WirelessDebuggingFragment >/dev/null; sleep 3
+# Turn it on with the switch, then trust this network if Android asks.
+tap "Use wireless debugging"; sleep 2
+dump | grep -oE "text=\"[^\"]+\"" | head -12 | sed "s/^/LOG after switch: /"
+dump | grep -q "Allow wireless debugging" && { tap "Allow\""; sleep 3; }
 tap "Pair device with pairing code"; sleep 2
 CODE=$(dump | grep -oE 'text="[0-9]{6}"' | grep -oE '[0-9]{6}' | head -1)
 [ -n "$CODE" ] || fail "no pairing code on screen"
