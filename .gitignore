@@ -1,4 +1,7 @@
 out/
 download/
+build/
+.gradle/
+local.properties
 *.p12
 *.apk

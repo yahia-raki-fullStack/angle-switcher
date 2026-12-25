@@ -3,15 +3,14 @@ package com.yahia.angleswitcher;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.TypedArray;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
@@ -66,6 +65,7 @@ public final class MainActivity extends Activity {
     private Map<Driver, String> available = new EnumMap<>(Driver.class);
     private DriverSettings settings;
     private LinearLayout setupPanel;
+    private Button setupButton;
     private TextView status;
     private TextView driverPanel;
     private TextView empty;
@@ -97,19 +97,9 @@ public final class MainActivity extends Activity {
         setupPanel = new LinearLayout(this);
         setupPanel.setOrientation(LinearLayout.VERTICAL);
         setupPanel.setPadding(dp(20), dp(4), dp(20), dp(8));
-        TextView command = text(13);
-        command.setText(grantCommand());
-        command.setTypeface(Typeface.MONOSPACE);
-        command.setTextIsSelectable(true);
-        setupPanel.addView(command);
-        Button copy = new Button(this);
-        copy.setText("Copy command");
-        copy.setOnClickListener(v -> {
-            getSystemService(ClipboardManager.class)
-                    .setPrimaryClip(ClipData.newPlainText("ADB command", grantCommand()));
-            toast("Copied");
-        });
-        setupPanel.addView(copy, new LinearLayout.LayoutParams(
+        setupButton = new Button(this);
+        setupButton.setOnClickListener(v -> startSetup());
+        setupPanel.addView(setupButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(setupPanel);
 
@@ -160,8 +150,52 @@ public final class MainActivity extends Activity {
         return params;
     }
 
-    private String grantCommand() {
-        return "adb shell pm grant " + getPackageName() + " " + Manifest.permission.WRITE_SECURE_SETTINGS;
+    private boolean developerOptionsOn() {
+        return Settings.Global.getInt(getContentResolver(),
+                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0;
+    }
+
+    private void startSetup() {
+        if (!developerOptionsOn()) {
+            openSettings(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        } else {
+            openPairing();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            openPairing();
+        } else {
+            // Android stops asking after two refusals, so go to the settings page instead.
+            toast("Allow notifications: the code is typed there");
+            openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        }
+    }
+
+    private void openPairing() {
+        SetupService.start(this);
+        // The extras scroll to Wireless debugging on most phones.
+        Bundle arguments = new Bundle();
+        arguments.putString(":settings:fragment_args_key", "toggle_adb_wireless");
+        openSettings(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+                .putExtra(":settings:show_fragment_args", arguments));
+    }
+
+    private void openSettings(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
     }
 
     private boolean hasPermission() {
@@ -172,9 +206,19 @@ public final class MainActivity extends Activity {
     private void refreshStatus() {
         boolean allowed = hasPermission();
         setupPanel.setVisibility(allowed ? View.GONE : View.VISIBLE);
-        status.setText(allowed
-                ? "Tap an app to choose its graphics driver."
-                : "One-time setup: run this command from a PC or Termux, then come back here.");
+        if (allowed) {
+            status.setText("Tap an app to choose its graphics driver.");
+        } else if (!developerOptionsOn()) {
+            status.setText("Setup, part 1 of 2 (only once)\n\nOpen About phone and tap Build number "
+                    + "7 times. On Xiaomi, Redmi and POCO, tap OS version instead. Then come back here.");
+            setupButton.setText("Open About phone");
+        } else {
+            status.setText("Setup, part 2 of 2 (only once)\n\n1. Connect to Wi-Fi and press Start setup.\n"
+                    + "2. Turn on Wireless debugging and tap its name.\n"
+                    + "3. Tap Pair device with pairing code.\n"
+                    + "4. Pull down the notifications and type the 6 digits in the Driver Switcher one.");
+            setupButton.setText("Start setup");
+        }
     }
 
     private void load() {
@@ -254,7 +298,7 @@ public final class MainActivity extends Activity {
 
     private void pickDriver(AppEntry app) {
         if (!hasPermission()) {
-            toast("Do the one-time setup first");
+            toast("Finish the setup first");
             return;
         }
         List<Driver> choices = new ArrayList<>(available.keySet());

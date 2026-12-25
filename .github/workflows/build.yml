@@ -9,6 +9,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
       - name: Build and sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -17,9 +24,12 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-          bash build.sh
+          gradle --no-daemon --console=plain assembleRelease
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/driver-switcher.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs out/driver-switcher.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: angle-switcher
-          path: out/angle-switcher.apk
+          name: driver-switcher
+          path: out/driver-switcher.apk
           if-no-files-found: error
