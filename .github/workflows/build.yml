@@ -50,4 +50,5 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash test/smoke.sh driver-switcher.apk && bash test/pairing.sh
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 8.8.8.8
+          script: bash test/smoke.sh driver-switcher.apk; first=$?; bash test/pairing.sh && exit $first
